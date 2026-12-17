@@ -247,7 +247,7 @@ tr:last-child td{border-bottom:0}
     <div class="counter"><span class="n" id="cntN">0</span><span class="l" id="cntL">clientes contactados hoy</span></div>
   </div></header>
   <main class="wrap" id="main"></main>
-  <div class="ver">Agenda Comercial Combustibles PC - Petrocom · app versión 17/12</div>
+  <div class="ver">Agenda Comercial Combustibles PC - Petrocom · app versión 17/12c</div>
   <nav class="tabs"><div class="in" id="tabs"></div></nav>
 </div>
 
@@ -1590,8 +1590,8 @@ async function infCons(mes){const IE=await infEntries(),ENT=IE.ent;INF_CLI=IE.cl
       for(let d=1;d<=nd;d++){const f=mes+"-"+String(d).padStart(2,"0"),L=byDay[f];put(rr,D0+d-1,L?infCalc(L,i):"",VS)}
       put(rr,TC,0,TS,`SUM(${col(D0)}${rr+1}:${col(TC-1)}${rr+1})`)});
     put(r0+4,1,vName(k).toUpperCase(),NS);blocks.push(r0);r=r0+INF_RES.length+1});
-  if(vend.length>1){r+=2;put(r-1,1,"TOTAL",NS);INF_RES.forEach(([lab],i)=>{const rr=r+i;put(rr,1,lab,LS);put(rr,2,lab,LS);
-    for(let c=D0;c<=TC;c++)put(rr,c,0,TS,blocks.map(b=>col(c)+(b+i+1)).join("+"))})}
+  if(vend.length>1){r+=2;INF_RES.forEach(([lab],i)=>{const rr=r+i;put(rr,1,"",LS);put(rr,2,lab,LS);
+    for(let c=D0;c<=TC;c++)put(rr,c,0,TS,"SUM("+blocks.map(b=>col(c)+(b+i+1)).join(",")+")")});put(r+4,1,"TOTAL",NS)}
   ws["!ref"]=X.utils.encode_range({s:{r:0,c:0},e:{r:r+INF_RES.length+1,c:TC}});
   ws["!cols"]=[{wch:2},{wch:20},{wch:20}].concat(Array.from({length:nd},()=>({wch:9}))).concat([{wch:11}]);
   ws["!freeze"]={xSplit:3,ySplit:4};ws["!views"]=[{state:"frozen",xSplit:3,ySplit:4}];
@@ -1599,12 +1599,143 @@ async function infCons(mes){const IE=await infEntries(),ENT=IE.ent;INF_CLI=IE.cl
   const arr=X.write(wb,{bookType:"xlsx",type:"array"});
   await saveFile("consolidado-agenda-"+mes+".xlsx",new Uint8Array(arr),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
 
+// ===== Informe mensual: actividad, cobertura, resultados y clientes recuperados =====
+const SAT_INF={"walter-oviedo":[6,5,9],"agustin-rodriguez":[8,7,9],"diego-gomez":[6,5,9],"leandro-lucero":[8,7,9],"mariano-schmidt":[6,5,9],"santiago-fuentes":[5,4,9]};
+const MESL=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+async function infMes(mes){
+  const X=await loadXS();toast("Armando el informe del mes…");
+  try{if(window.AGENDA&&window.AGENDA.bajarBase)await window.AGENDA.bajarBase()}catch(e){}
+  const gall=async c=>{try{return (await db.collection(c).get()).docs.map(d=>({id:d.id,d:d.data()}))}catch(e){return []}};
+  const [CA,HI,BA,CO,PR]=await Promise.all(["carteras","historico","base","contactos","prospectos"].map(gall));
+  if(!BA.some(x=>/^fac_/.test(x.id)))throw new Error("falta el historial de ventas en este navegador: tocá \"Volver a bajar todo\" en Actualizar");
+  const V=ACTIVOS.slice(),owner={},nm={},h25x={},h26x={},inv={};let maxF="";
+  CA.forEach(x=>{(x.d.clientes||[]).forEach(c=>{owner[String(c.id)]=x.d.vend;nm[String(c.id)]=c.n})});
+  HI.filter(x=>/^h25/.test(x.id)).forEach(x=>(x.d.clientes||[]).forEach(c=>{h25x[String(c.cta)]=c;if(!nm[c.cta])nm[c.cta]=c.n}));
+  BA.filter(x=>/^h26s/.test(x.id)).forEach(x=>(x.d.clientes||[]).forEach(c=>{h26x[String(c.cta)]=c}));
+  BA.filter(x=>/^fac_/.test(x.id)).forEach(x=>(x.d.rows||[]).forEach(r=>{if(!/^F/.test(String(r[3]||"")))return;const f=Importer.fecha(r[5]);if(!f)return;const c=String(r[6]).replace(/^0+/,"");if(f>maxF)maxF=f;
+    (inv[c]=inv[c]||[]).push({f,l:+r[25]||0,n:+r[45]||0,fam:String(r[10]||"").trim()});if(!nm[c])nm[c]=r[14]}));
+  const ents=[];CO.forEach(x=>{const d=x.d;if(!d||!d.fecha)return;Object.keys(d).forEach(k=>{const e=d[k];if(!k.startsWith("e_")||!e||e.borrado)return;
+    ents.push({cli:String(e.cli).replace(/^[A-Z]+-0*/,""),fecha:d.fecha,vend:d.vend,canal:[].concat(e.canalx||[],e.canal||[]),res:String(e.res||""),prox:!!e.proxF})})});
+  let maxC="";ents.forEach(e=>{if(e.fecha>maxC)maxC=e.fecha});
+  const pros={};PR.forEach(x=>{const v=x.id.split("__")[0];pros[v]=(pros[v]||0)+((x.d&&x.d.p)||[]).length});
+  const dd=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/864e5);
+  const nextM=m=>{const [y,mm]=m.split("-").map(Number);return mm===12?(y+1)+"-01":y+"-"+String(mm+1).padStart(2,"0")};
+  const ultAntes=(id,S)=>{let last=(h25x[id]||{}).uc||"";const u=(h26x[id]||{}).uc;if(u&&u<S&&u>last)last=u;(inv[id]||[]).forEach(x=>{if(x.f<S&&x.f>last)last=x.f});return last};
+  const segAl=(id,S)=>{if(/^[PN]_/.test(id))return "pro";const last=ultAntes(id,S);if(!last)return "pro";if(last<"2026-01-01")return "sin25";const d=dd(last,S);return d<=90?"act":d<=180?"rie":d<=365?"per":"sin25"};
+  const ids=[...new Set([...Object.keys(inv),...Object.keys(h25x),...Object.keys(h26x)])].filter(id=>V.includes(owner[id]));
+  const calcRec=m=>{const S=m+"-01",E=nextM(m)+"-01",o={},det=[];V.forEach(v=>o[v]={act:0,rie:0,per:0,sin25:0,rrie:0,rper:0,rsin25:0,nue:0,lit:0,imp:0,gest:0,sost:0});
+    ids.forEach(id=>{const v=owner[id],iv=inv[id]||[],last=ultAntes(id,S);let sg;if(!last)sg="nue";else if(last<"2026-01-01")sg="sin25";else{const d=dd(last,S);sg=d<=90?"act":d<=180?"rie":d<=365?"per":"sin25"}
+      const x=o[v];if(sg!=="nue")x[sg]++;const enM=iv.filter(y=>y.f>=S&&y.f<E&&y.n>0);if(!enM.length||sg==="act")return;if(sg==="nue"){x.nue++;return}
+      x["r"+sg]++;const lit=enM.reduce((a,y)=>a+y.l,0),imp=enM.reduce((a,y)=>a+y.n,0),f1=enM.map(y=>y.f).sort()[0];x.lit+=lit;x.imp+=imp;
+      const g=ents.some(e=>e.cli===id&&e.fecha<=f1&&dd(e.fecha,f1)<=60),nx=iv.some(y=>y.f>=E&&y.n>0);if(g)x.gest++;if(nx)x.sost++;
+      det.push({m,v,id,n:nm[id]||"",sg,last,f1,lit,imp,g,nx,fam:[...new Set(enM.map(y=>y.fam))]})});return {o,det}};
+  const PRESX=["Visita","Entrega","Personal / presencial","Vino a la base"];
+  const calcAct=m=>{const S=m+"-01",o={};V.forEach(v=>o[v]={gV:0,gC:0,ped:0,pien:0,rech:0,noat:0,prox:0,s:{}});
+    ents.forEach(e=>{if(!o[e.vend]||e.fecha.slice(0,7)!==m)return;const x=o[e.vend],pres=e.canal.some(c=>PRESX.includes(c)),k=segAl(e.cli,S)+(pres?"V":"C");(x.s[k]=x.s[k]||new Set()).add(e.cli);
+      x[pres?"gV":"gC"]++;if(/pidi/i.test(e.res))x.ped++;if(/lo piensa/i.test(e.res))x.pien++;if(/rechaz/i.test(e.res))x.rech++;if(/no contest|no atend/i.test(e.res))x.noat++;if(e.prox)x.prox++});
+    V.forEach(v=>{const x=o[v];["act","rie","per","sin25","pro"].forEach(g=>{["V","C"].forEach(t=>{x[g+t]=(x.s[g+t]||new Set()).size})})});return o};
+  const meses=[];for(let m=mes<"2026-10"?mes:"2026-10";m<=mes;m=nextM(m))meses.push(m);
+  const RM={};meses.forEach(m=>RM[m]=calcRec(m));const R=RM[mes],AC=calcAct(mes),haySig=maxF>=nextM(mes)+"-01",mesN=MESL[+mes.slice(5)-1],yy=mes.slice(0,4);
+  const dias=(visCfg&&visCfg.diasMes&&+visCfg.diasMes[mes])||DIAS_MES0[mes]||diasHab(mes).tot,parcial=maxF<nextM(mes)+"-01";
+  // ---------- estilos ----------
+  const bd={style:"thin",color:{rgb:"B7C3C7"}},BOR={top:bd,bottom:bd,left:bd,right:bd},FN=x=>Object.assign({name:"Calibri",sz:10},x||{});
+  const HS={font:FN({bold:true,color:{rgb:"FFFFFF"}}),fill:{fgColor:{rgb:"26333D"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border:BOR};
+  const LS={font:FN(),border:BOR},NS={font:FN(),border:BOR,numFmt:"#,##0"},PS={font:FN(),border:BOR,numFmt:"0%"},P1={font:FN(),border:BOR,numFmt:"0.0%"},DS={font:FN(),border:BOR,numFmt:"dd/mm/yyyy"};
+  const TL={font:FN({bold:true}),border:BOR,fill:{fgColor:{rgb:"E3EAE9"}}},TN=Object.assign({},TL,{numFmt:"#,##0"}),TP=Object.assign({},TL,{numFmt:"0%"}),TP1=Object.assign({},TL,{numFmt:"0.0%"});
+  const IN={font:FN(),border:BOR,numFmt:"#,##0",fill:{fgColor:{rgb:"FFF4CC"}},alignment:{horizontal:"center"}};
+  const T1={font:{name:"Calibri",bold:true,sz:14,color:{rgb:"0E5A64"}}},T2={font:{name:"Calibri",bold:true,sz:11,color:{rgb:"0E5A64"}}},NT={font:{name:"Calibri",italic:true,sz:9,color:{rgb:"5B6B70"}},alignment:{wrapText:true,vertical:"top"}};
+  const C=X.utils.encode_col,A=(r,c)=>C(c)+(r+1);
+  const mk=()=>({ws:{"!merges":[]},mr:0,mc:0});
+  const put=(S,r,c,v,st,f)=>{const cell=f?{t:"n",f,v:typeof v==="number"?v:0}:(v instanceof Date?{t:"d",v}:{t:typeof v==="number"?"n":"s",v:v==null?"":v});if(st)cell.s=st;S.ws[A(r,c)]=cell;if(r>S.mr)S.mr=r;if(c>S.mc)S.mc=c};
+  const H=(S,r1,c1,r2,c2,t)=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)put(S,r,c,r===r1&&c===c1?t:"",HS);if(r2>r1||c2>c1)S.ws["!merges"].push({s:{r:r1,c:c1},e:{r:r2,c:c2}})};
+  const note=(S,r,c1,c2,t)=>{put(S,r,c1,t,NT);S.ws["!merges"].push({s:{r,c:c1},e:{r,c:c2}})};
+  const fin=(S,cols,rows)=>{S.ws["!ref"]=X.utils.encode_range({s:{r:0,c:0},e:{r:S.mr,c:S.mc}});S.ws["!cols"]=cols.map(w=>({wch:w}));if(rows)S.ws["!rows"]=rows;return S.ws};
+  const VN=k=>({"walter-oviedo":"Walter Oviedo","agustin-rodriguez":"Agustín Rodríguez","diego-gomez":"Diego Gómez","leandro-lucero":"Leandro Lucero","mariano-schmidt":"Mariano Schmidt","santiago-fuentes":"Santiago Fuentes"}[k]||vName(k));
+  const BASE=k=>SUP_TANDIL.includes(k)?"Tandil":"Brandsen";
+  // ---------- Información comerciales ----------
+  const I=mk(),IR=[];put(I,0,0,"Clientes por Comercial · al 1° de "+mesN+" de "+yy+" (sale de la agenda)",T2);
+  ["Comercial","Activos","En riesgo","Perdidos","Cartera 12 meses","Sin ventas desde 2025","Prospectos","Total clientes"].forEach((t,j)=>H(I,1,j,1,j,t));
+  V.forEach((v,i)=>{const r=2+i,x=R.o[v];IR[i]=r;put(I,r,0,VN(v),LS);[x.act,x.rie,x.per].forEach((n,j)=>put(I,r,1+j,n,NS));put(I,r,4,x.act+x.rie+x.per,NS,`SUM(B${r+1}:D${r+1})`);put(I,r,5,x.sin25,NS);put(I,r,6,pros[v]||0,NS);put(I,r,7,x.act+x.rie+x.per+x.sin25+(pros[v]||0),NS,`SUM(E${r+1}:G${r+1})`)});
+  put(I,8,0,"Total",TL);for(let c=1;c<=7;c++)put(I,8,c,0,TN,`SUM(${C(c)}3:${C(c)}8)`);
+  note(I,9,0,7,"Activos: compraron en los últimos 3 meses; en riesgo: hace 3 a 6 meses; perdidos: hace 6 a 12 meses; sin ventas desde 2025: compraron en 2025 y nada en 2026. Se calcula al 1° del mes del informe, con la cartera actual de cada comercial.");
+  H(I,0,10,0,10,"Días hábiles del mes");put(I,1,10,dias,IN);
+  put(I,11,0,"Saturación",T2);["COMERCIAL","POTENCIAL VISITAS ↓","Con reparto/cobros","POTENCIAL CONTACTO ↓"].forEach((t,j)=>H(I,12,j,12,j,t));
+  V.forEach((v,i)=>{const s=SAT_INF[v]||[0,0,0];put(I,13+i,0,VN(v).toUpperCase(),LS);s.forEach((n,j)=>put(I,13+i,1+j,n,NS))});
+  put(I,21,0,"Objetivo de visitas mensual",T2);["COMERCIAL","Cartera 12 meses: Activos","Cartera 12 meses: En riesgo","Cartera 12 meses: Perdidos","Sin ventas desde 2025","Prospectos a visitar","Total Visitas","Con reparto/cobros (por día)","Con reparto/cobros (en el mes)"].forEach((t,j)=>H(I,22,j,23,j,t));
+  V.forEach((v,i)=>{const o=objVend(v),r=24+i;put(I,r,0,VN(v),LS);["c","e","d","r","p"].forEach((k,j)=>put(I,r,1+j,+o[k]||0,NS));put(I,r,6,0,NS,`SUM(B${r+1}:F${r+1})`);put(I,r,7,(SAT_INF[v]||[0,0])[1],NS);put(I,r,8,0,NS,`H${r+1}*$K$2`)});
+  put(I,32,0,"Objetivo de visitas ideal por día",T2);["COMERCIAL","Cartera 12 meses: activos","Cartera 12 meses: En riesgo - Perdido","Sin ventas desde 2025","Prospectos a visitar","Total Visitas","Con reparto/cobros"].forEach((t,j)=>H(I,33,j,33,j,t));
+  V.forEach((v,i)=>{const r=34+i,o=24+i+1;put(I,r,0,VN(v),LS);put(I,r,1,0,{font:FN(),border:BOR,numFmt:"0.0"},`IFERROR(B${o}/$K$2,0)`);put(I,r,2,0,{font:FN(),border:BOR,numFmt:"0.0"},`IFERROR((C${o}+D${o})/$K$2,0)`);put(I,r,3,0,{font:FN(),border:BOR,numFmt:"0.0"},`IFERROR(E${o}/$K$2,0)`);put(I,r,4,0,{font:FN(),border:BOR,numFmt:"0.0"},`IFERROR(F${o}/$K$2,0)`);put(I,r,5,0,{font:FN(),border:BOR,numFmt:"0.0"},`SUM(B${r+1}:E${r+1})`);put(I,r,6,0,NS,`H${o}`)});
+  note(I,41,0,8,"Objetivos: los que cargaste en la pestaña Objetivos de la agenda. Saturación: tabla fija de la planilla de objetivos. El objetivo por día es el mensual ÷ días hábiles.");
+  // ---------- Resumen ----------
+  const S=mk(),INF="'Información comerciales'!";
+  put(S,0,0,"Resumen de la agenda · "+mesN.charAt(0).toUpperCase()+mesN.slice(1)+" "+yy+(parcial?" (parcial, al "+fshort(maxF)+")":""),T1);
+  note(S,1,0,19,"Datos de la agenda y de Softland: facturas hasta el "+fshort(maxF)+" y contactos registrados hasta el "+(maxC?fshort(maxC):"—")+". Visitados: clientes distintos con al menos una visita, entrega, personal/presencial o vino a la base en el mes. Contactados: clientes distintos con llamada o WhatsApp (sin visita). Gestiones: cantidad de registros. El estado de cada cliente es el que tenía el 1° del mes.");
+  let r=3;H(S,r,0,r+2,0,"Vendedor");H(S,r,1,r+2,1,"Base");H(S,r,2,r,7,"Cartera 12 meses");H(S,r+1,2,r+1,3,"Activos");H(S,r+1,4,r+1,5,"En riesgo");H(S,r+1,6,r+1,7,"Perdidos");H(S,r,8,r+1,9,"Sin ventas desde 2025");H(S,r,10,r+1,11,"Prospectos");
+  for(let j=0;j<10;j++)H(S,r+2,2+j,r+2,2+j,j%2?"Contactados":"Visitados");H(S,r,12,r+2,12,"Clientes visitados");H(S,r,13,r+2,13,"Clientes contactados");H(S,r,14,r+2,14,"Gestiones registradas");
+  const r0a=r+3,K=["actV","actC","rieV","rieC","perV","perC","sin25V","sin25C","proV","proC"];
+  V.forEach((v,i)=>{const rr=r0a+i,x=AC[v];put(S,rr,0,VN(v),LS);put(S,rr,1,BASE(v),LS);K.forEach((k,j)=>put(S,rr,2+j,x[k]||0,NS));put(S,rr,12,0,NS,`C${rr+1}+E${rr+1}+G${rr+1}+I${rr+1}+K${rr+1}`);put(S,rr,13,0,NS,`D${rr+1}+F${rr+1}+H${rr+1}+J${rr+1}+L${rr+1}`);put(S,rr,14,x.gV+x.gC,NS)});
+  let rt=r0a+V.length;put(S,rt,0,"Total",TL);put(S,rt,1,"",TL);for(let c=2;c<=14;c++)put(S,rt,c,0,TN,`SUM(${C(c)}${r0a+1}:${C(c)}${rt})`);
+  const SEGC={act:[2,3],rie:[4,5],per:[6,7],sin25:[8,9],pro:[10,11]};
+  const bloque=(r,tit,segs)=>{put(S,r,0,tit,T2);r++;const last=1+6*segs.length;H(S,r,0,r+2,0,"Vendedor");H(S,r,1,r+2,1,"Base");H(S,r,2,r,last,tit);
+    segs.forEach(([sn],si)=>{const c0=2+6*si;H(S,r+1,c0,r+1,c0+5,sn);["Visitados","Objetivo de visitas","Cumplimiento","Clientes tocados","Clientes del segmento","Cobertura"].forEach((t,o)=>H(S,r+2,c0+o,r+2,c0+o,t))});
+    const r0=r+3;V.forEach((v,i)=>{const rr=r0+i,ra=r0a+i+1;put(S,rr,0,VN(v),LS);put(S,rr,1,BASE(v),LS);
+      segs.forEach(([sn,sk,oc,cc],si)=>{const c0=2+6*si,[cv,ck]=SEGC[sk];put(S,rr,c0,0,NS,`${C(cv)}${ra}`);put(S,rr,c0+1,0,NS,`${INF}${oc}${25+i}`);put(S,rr,c0+2,0,PS,`IFERROR(${C(c0)}${rr+1}/${C(c0+1)}${rr+1},0)`);
+        put(S,rr,c0+3,0,NS,`${C(cv)}${ra}+${C(ck)}${ra}`);put(S,rr,c0+4,0,NS,`${INF}${cc}${3+i}`);put(S,rr,c0+5,0,PS,`IFERROR(${C(c0+3)}${rr+1}/${C(c0+4)}${rr+1},0)`)})});
+    const rt=r0+V.length;put(S,rt,0,"Total",TL);put(S,rt,1,"",TL);
+    segs.forEach((_,si)=>{const c0=2+6*si;[0,1,3,4].forEach(o=>put(S,rt,c0+o,0,TN,`SUM(${C(c0+o)}${r0+1}:${C(c0+o)}${rt})`));put(S,rt,c0+2,0,TP,`IFERROR(${C(c0)}${rt+1}/${C(c0+1)}${rt+1},0)`);put(S,rt,c0+5,0,TP,`IFERROR(${C(c0+3)}${rt+1}/${C(c0+4)}${rt+1},0)`)});
+    return rt+3};
+  r=bloque(rt+3,"Cartera 12 meses",[["Activos","act","B","B"],["En riesgo","rie","C","C"],["Perdidos","per","D","D"]]);
+  r=bloque(r,"Sin ventas desde 2025 y prospectos",[["Sin ventas desde 2025","sin25","E","F"],["Prospectos","pro","F","G"]]);
+  note(S,r-2,0,19,"Cumplimiento: visitados ÷ objetivo de visitas del mes (hoja Información comerciales). Cobertura: clientes tocados (visitados + contactados) ÷ clientes del segmento.");
+  put(S,r,0,"Resultado de las gestiones",T2);r++;["Vendedor","Base","Gestiones","Con pedido","Lo piensa","Rechazó","No atendió","Conversión (pedido ÷ gestiones)","Con próximo paso","Próximo paso (%)"].forEach((t,j)=>H(S,r,j,r,j,t));
+  let r0=r+1;V.forEach((v,i)=>{const rr=r0+i,x=AC[v];put(S,rr,0,VN(v),LS);put(S,rr,1,BASE(v),LS);put(S,rr,2,0,NS,`O${r0a+i+1}`);[x.ped,x.pien,x.rech,x.noat].forEach((n,j)=>put(S,rr,3+j,n,NS));put(S,rr,7,0,PS,`IFERROR(D${rr+1}/C${rr+1},0)`);put(S,rr,8,x.prox,NS);put(S,rr,9,0,PS,`IFERROR(I${rr+1}/C${rr+1},0)`)});
+  rt=r0+V.length;put(S,rt,0,"Total",TL);put(S,rt,1,"",TL);[2,3,4,5,6,8].forEach(c=>put(S,rt,c,0,TN,`SUM(${C(c)}${r0+1}:${C(c)}${rt})`));put(S,rt,7,0,TP,`IFERROR(D${rt+1}/C${rt+1},0)`);put(S,rt,9,0,TP,`IFERROR(I${rt+1}/C${rt+1},0)`);
+  r=rt+3;put(S,r,0,"Recuperados del mes",T2);r++;H(S,r,0,r+1,0,"Vendedor");H(S,r,1,r+1,1,"Base");H(S,r,2,r,4,"En riesgo");H(S,r,5,r,7,"Perdidos");H(S,r,8,r,10,"Sin ventas desde 2025");
+  [2,5,8].forEach(c=>["Clientes al 1°","Recuperados","%"].forEach((t,o)=>H(S,r+1,c+o,r+1,c+o,t)));
+  ["Total recuperados","Litros recuperados","Importe neto ($)","Con gestión en la agenda","Volvieron a comprar el mes siguiente","Sostenidos (%)"].forEach((t,j)=>H(S,r,11+j,r+1,11+j,t));
+  r0=r+2;V.forEach((v,i)=>{const rr=r0+i,x=R.o[v];put(S,rr,0,VN(v),LS);put(S,rr,1,BASE(v),LS);
+    [[x.rie,x.rrie],[x.per,x.rper],[x.sin25,x.rsin25]].forEach(([b,q],j)=>{const c=2+3*j;put(S,rr,c,b,NS);put(S,rr,c+1,q,NS);put(S,rr,c+2,0,P1,`IFERROR(${C(c+1)}${rr+1}/${C(c)}${rr+1},0)`)});
+    put(S,rr,11,0,Object.assign({},NS,{font:FN({bold:true})}),`D${rr+1}+G${rr+1}+J${rr+1}`);put(S,rr,12,Math.round(x.lit),NS);put(S,rr,13,Math.round(x.imp),NS);put(S,rr,14,x.gest,NS);
+    if(haySig){put(S,rr,15,x.sost,NS);put(S,rr,16,0,PS,`IFERROR(P${rr+1}/L${rr+1},0)`)}else{put(S,rr,15,"—",LS);put(S,rr,16,"—",LS)}});
+  rt=r0+V.length;put(S,rt,0,"Total",TL);put(S,rt,1,"",TL);[2,3,5,6,8,9,11,12,13,14].forEach(c=>put(S,rt,c,0,TN,`SUM(${C(c)}${r0+1}:${C(c)}${rt})`));[[4,3,2],[7,6,5],[10,9,8]].forEach(([c,a,b])=>put(S,rt,c,0,TP1,`IFERROR(${C(a)}${rt+1}/${C(b)}${rt+1},0)`));
+  if(haySig){put(S,rt,15,0,TN,`SUM(P${r0+1}:P${rt})`);put(S,rt,16,0,TP,`IFERROR(P${rt+1}/L${rt+1},0)`)}else{put(S,rt,15,"—",TL);put(S,rt,16,"—",TL)}
+  note(S,rt+1,0,16,"Recuperado: cliente que el 1° del mes estaba en riesgo (3 a 6 meses sin comprar), perdido (6 a 12 meses) o sin ventas desde 2025, y tiene al menos una factura en el mes. Sin compra mínima. Con gestión: tuvo un contacto registrado en la agenda en los 60 días anteriores a su primera compra del mes. "+(haySig?(maxF<nextM(nextM(mes))+"-01"?"Volvieron a comprar el mes siguiente: compras hasta el "+fshort(maxF)+" (parcial). ":""):"Volvieron a comprar el mes siguiente: todavía no se puede medir. ")+"Cada cliente se cuenta en la cartera de su comercial actual.");
+  // ---------- Recuperados mes a mes ----------
+  const M=mk();put(M,0,0,"Clientes recuperados mes a mes",T1);note(M,1,0,3+3*meses.length,"Mismo criterio que en Resumen."+(parcial?" El último mes es parcial: facturas hasta el "+fshort(maxF)+".":"")+" El histórico de facturas empieza en mayo de 2026, por eso la serie arranca en octubre.");
+  r=3;H(M,r,0,r+1,0,"Vendedor");H(M,r,1,r+1,1,"Base");meses.forEach((m,mi)=>{const c0=2+3*mi;H(M,r,c0,r,c0+2,MESL[+m.slice(5)-1].replace(/^./,x=>x.toUpperCase())+" "+m.slice(0,4));["Recuperados","Litros","Importe neto ($)"].forEach((t,o)=>H(M,r+1,c0+o,r+1,c0+o,t))});
+  const cv=2+3*meses.length;if(meses.length>1)H(M,r,cv,r+1,cv,"Variación vs mes anterior");
+  r0=r+2;V.forEach((v,i)=>{const rr=r0+i;put(M,rr,0,VN(v),LS);put(M,rr,1,BASE(v),LS);meses.forEach((m,mi)=>{const x=RM[m].o[v],c0=2+3*mi;put(M,rr,c0,x.rrie+x.rper+x.rsin25,Object.assign({},NS,{font:FN({bold:true})}));put(M,rr,c0+1,Math.round(x.lit),NS);put(M,rr,c0+2,Math.round(x.imp),NS)});
+    if(meses.length>1)put(M,rr,cv,0,Object.assign({},NS,{numFmt:"+#,##0;-#,##0;0"}),`${C(cv-3)}${rr+1}-${C(cv-6)}${rr+1}`)});
+  rt=r0+V.length;put(M,rt,0,"Total",TL);put(M,rt,1,"",TL);for(let c=2;c<cv;c++)put(M,rt,c,0,TN,`SUM(${C(c)}${r0+1}:${C(c)}${rt})`);if(meses.length>1)put(M,rt,cv,0,Object.assign({},TN,{numFmt:"+#,##0;-#,##0;0"}),`${C(cv-3)}${rt+1}-${C(cv-6)}${rt+1}`);
+  r=rt+3;put(M,r,0,"Por estado al 1° del mes (todos los comerciales activos)",T2);r++;H(M,r,0,r,0,"Estado al 1° del mes");meses.forEach((m,mi)=>H(M,r,1+mi,r,1+mi,MESL[+m.slice(5)-1].replace(/^./,x=>x.toUpperCase())));
+  r0=r+1;[["En riesgo","rrie"],["Perdidos","rper"],["Sin ventas desde 2025","rsin25"]].forEach(([n,k],si)=>{put(M,r0+si,0,n,LS);meses.forEach((m,mi)=>put(M,r0+si,1+mi,V.reduce((a,v)=>a+RM[m].o[v][k],0),NS))});
+  put(M,r0+3,0,"Total",TL);meses.forEach((m,mi)=>put(M,r0+3,1+mi,0,TN,`SUM(${C(1+mi)}${r0+1}:${C(1+mi)}${r0+3})`));
+  put(M,r0+4,0,"Clientes nuevos (sin compras anteriores)",LS);meses.forEach((m,mi)=>put(M,r0+4,1+mi,V.reduce((a,v)=>a+RM[m].o[v].nue,0),NS));note(M,r0+5,0,5,"Los clientes nuevos no son recuperados: se muestran aparte como dato.");
+  // ---------- Detalle ----------
+  const Dt=mk(),FAMN={AGR02:"Diesel X10",AGR31:"Diesel X10",AGR01:"Quantium",AGR32:"Quantium",AGR09:"Lubricantes",AGR23:"Lubricantes",AGR27:"Baterías",AGR29:"Baterías"},SGN={rie:"En riesgo",per:"Perdido",sin25:"Sin ventas desde 2025"};
+  put(Dt,0,0,"Detalle de clientes recuperados · "+meses.map(m=>MESL[+m.slice(5)-1]).join(", ")+" "+yy,T1);
+  ["Mes","Comercial","Cuenta","Cliente","Estado al 1° del mes","Última compra anterior","Primera compra del mes","Días sin comprar","Litros","Importe neto ($)","Con gestión en la agenda","Volvió a comprar el mes siguiente","Producto"].forEach((t,j)=>H(Dt,2,j,2,j,t));
+  const DET=[].concat(...meses.map(m=>RM[m].det)).sort((a,b)=>a.m.localeCompare(b.m)||VN(a.v).localeCompare(VN(b.v))||b.lit-a.lit);
+  const toD=s=>{const [y,m,d]=s.split("-").map(Number);return (Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5};
+  DET.forEach((x,i)=>{const rr=3+i;put(Dt,rr,0,MESL[+x.m.slice(5)-1].replace(/^./,y=>y.toUpperCase()),LS);put(Dt,rr,1,VN(x.v),LS);put(Dt,rr,2,+x.id||x.id,LS);put(Dt,rr,3,String(x.n).trim(),LS);put(Dt,rr,4,SGN[x.sg],LS);
+    put(Dt,rr,5,toD(x.last),DS);put(Dt,rr,6,toD(x.f1),DS);put(Dt,rr,7,dd(x.last,x.f1),NS,`G${rr+1}-F${rr+1}`);put(Dt,rr,8,Math.round(x.lit),NS);put(Dt,rr,9,Math.round(x.imp),NS);put(Dt,rr,10,x.g?"Sí":"No",LS);
+    put(Dt,rr,11,maxF>=nextM(x.m)+"-01"?(x.nx?"Sí":"No"):"—",LS);put(Dt,rr,12,[...new Set(x.fam.map(f=>FAMN[f]||f))].join(", "),LS)});
+  Dt.ws["!autofilter"]={ref:"A3:M"+(3+DET.length)};
+  // ---------- libro ----------
+  const wb=X.utils.book_new();
+  X.utils.book_append_sheet(wb,fin(S,[24,10].concat(Array(18).fill(12.5)),[{},{hpt:42}]),"Resumen");
+  X.utils.book_append_sheet(wb,fin(M,[24,10].concat(Array(13).fill(13)),[{},{hpt:30}]),"Recuperados mes a mes");
+  X.utils.book_append_sheet(wb,fin(Dt,[11,18,9,34,18,14,14,10,10,15,12,14,22]),"Detalle recuperados");
+  X.utils.book_append_sheet(wb,fin(I,[26,13,13,13,13,13,13,14,14,3,14],[{},{hpt:30}]),"Información comerciales");
+  const arr=X.write(wb,{bookType:"xlsx",type:"array",cellDates:true});
+  await saveFile("informe-mensual-agenda-"+mes+".xlsx",new Uint8Array(arr),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+
 function infBox(){const sup=!isAdmin()&&SUPS[session.key];return `<div class="card" style="margin-top:12px"><b>📋 ${isAdmin()?"Informe diario, semanal y consolidado":sup?"Informes de la base Tandil (Leandro, Mariano y vos)":"Mi informe"}</b><div class="sm" style="color:var(--muted);margin:4px 0 8px">Con el formato del modelo de agenda: un bloque por comercial con cada contacto y el resumen diario. La semana trae una hoja por día y una hoja con el resumen de la semana.</div>
   <div class="acts" style="margin:0;align-items:center"><input class="in" type="date" id="infF" value="${today()}" max="${today()}" style="max-width:180px"><button class="act" id="infDia">Informe del día</button><button class="act sec" id="infSem" style="background:var(--bg);color:var(--ink);border:1px solid var(--line)">Informe de la semana</button></div>
-  <div class="acts" style="margin:8px 0 0;align-items:center"><input class="in" type="month" id="infM" value="${today().slice(0,7)}" max="${today().slice(0,7)}" style="max-width:180px"><button class="act sec" id="infCon" style="background:var(--bg);color:var(--ink);border:1px solid var(--line)">Consolidado del mes</button></div></div>`}
+  <div class="acts" style="margin:8px 0 0;align-items:center"><input class="in" type="month" id="infM" value="${today().slice(0,7)}" max="${today().slice(0,7)}" style="max-width:180px"><button class="act sec" id="infCon" style="background:var(--bg);color:var(--ink);border:1px solid var(--line)">Consolidado del mes</button>${isAdmin()?`<button class="act" id="infMesB">📈 Informe del mes</button>`:""}</div>${isAdmin()?`<div class="sm" style="color:var(--muted);margin-top:6px">Informe del mes: actividad, cobertura, resultado de las gestiones y clientes recuperados, con el detalle y la comparación mes a mes.</div>`:""}</div>`}
 function bindInf(){const d=$("infDia"),w=$("infSem");if(!d)return;const f=()=>($("infF").value||today());
   const go=async(a,b,w)=>{try{await infXls(a,b,w)}catch(e){if(!e||e.code!=="declined")toast("No se pudo armar el informe"+(e&&e.message?": "+e.message:"")+".")}};
-  d.onclick=()=>go(f(),f());{const c=$("infCon");if(c)c.onclick=async()=>{try{await infCons($("infM").value||today().slice(0,7))}catch(e){if(!e||e.code!=="declined")toast("No se pudo armar el consolidado"+(e&&e.message?": "+e.message:"")+".")}}}w.onclick=()=>{const l=lunes(f()),x=parse(l);x.setDate(x.getDate()+5);go(l,ymd(x),true)}}
+  d.onclick=()=>go(f(),f());{const mb=$("infMesB");if(mb)mb.onclick=async()=>{mb.disabled=true;try{await infMes($("infM").value||today().slice(0,7))}catch(e){if(!e||e.code!=="declined")toast("No se pudo armar el informe del mes"+(e&&e.message?": "+e.message:"")+".")}mb.disabled=false}}{const c=$("infCon");if(c)c.onclick=async()=>{try{await infCons($("infM").value||today().slice(0,7))}catch(e){if(!e||e.code!=="declined")toast("No se pudo armar el consolidado"+(e&&e.message?": "+e.message:"")+".")}}}w.onclick=()=>{const l=lunes(f()),x=parse(l);x.setDate(x.getDate()+5);go(l,ymd(x),true)}}
 function h25Box(c){const h=h25&&h25[c.id],o=objs[c.id],en=entrev[c.id];if(!h&&!o&&!en&&!h26[c.id])return "";
   let s="";if(!h&&h26[c.id])s+=`<div class="kv"><span>Enero a septiembre 2026</span><b>${nf(h26[c.id].lg)} L de gasoil · última ${fshort(h26[c.id].uc)}</b></div>`;
   if(h)s+=`<div class="kv"><span>Gasoil en 2025</span><b>${nf(h.lg)} L (${nf(h.lg/12)} por mes)</b></div><div class="kv"><span>Ventas 2025 sin IVA</span><b>${mill(h.nt)}${verRent()?" · margen "+(h.nt?(100*h.gn/h.nt).toLocaleString("es-AR",{maximumFractionDigits:1}):"–")+" %":""}</b></div>${h26[c.id]?`<div class="kv"><span>Enero a septiembre 2026</span><b>${nf(h26[c.id].lg)} L de gasoil · última ${fshort(h26[c.id].uc)}</b></div>`:""}<div class="kv"><span>Última compra 2025</span><b>${fshort(h.uc)}</b></div>`;
